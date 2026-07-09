@@ -1,0 +1,34 @@
+{
+  "conversation_id": "conv_ext_001",
+  "user_input": "请阅读 docs/agent_intro.txt，总结三条中文要点。",
+  "user_inputs": [
+    "请阅读 docs/agent_intro.txt，总结三条中文要点。",
+    "把总结转换成 markdown 文件。"
+  ],
+  "system_prompt_path": "../prompts/local_tool_agent.txt",
+  "prompt_profile": "file_task",
+  "extra_system_prompts": [
+    "../prompts/allow_multi_tool.txt"
+  ],
+  "selected_memory_ids": [
+    "mem_conversation_conv_000"
+  ],
+  "use_global_memory": true,
+  "memory_search": {
+    "mode": "keyword",
+    "query": "Agent 工具调用",
+    "top_k": 3
+  },
+  "toolset": "advanced_tools",
+  "model_profile": "qwen3_5_4b",
+  "max_turns": 5,
+  "save_memory": "conversation",
+  "enable_history_summary": true,
+  "max_message_chars_before_summary": 6000,
+  "resume": false,
+  "runtime_state_path": "../outputs/full_demo_ext/runtime_state.json",
+  "metadata": {
+    "stage": "phase_1_interface_freeze",
+    "owner": "member_A"
+  }
+}

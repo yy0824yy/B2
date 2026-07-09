@@ -1,0 +1,5 @@
+{
+  "module": "B2",
+  "skill": "local_file_search",
+  "goal": "search Agent tool files with snippets and line numbers"
+}

@@ -1,0 +1,5 @@
+{
+  "path": "docs/agent_intro.txt",
+  "max_chars": 2000,
+  "max_file_size_mb": 1e-06
+}

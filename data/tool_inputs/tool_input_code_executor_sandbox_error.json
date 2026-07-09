@@ -1,0 +1,5 @@
+{
+  "code": "import socket\nprint('network')",
+  "timeout_seconds": 3,
+  "max_output_chars": 8000
+}

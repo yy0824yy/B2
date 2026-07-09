@@ -1,0 +1,4 @@
+task,score,comment
+file_reader,92,read local files
+local_file_search,88,search Agent tool documents
+calculator,98,compute expression

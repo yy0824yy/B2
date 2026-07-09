@@ -1,0 +1,3 @@
+name	type	description
+local_file_search	skill	search Agent files
+format_converter	skill	convert text format

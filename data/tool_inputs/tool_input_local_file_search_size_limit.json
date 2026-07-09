@@ -1,0 +1,14 @@
+{
+  "query": "Agent tool search",
+  "root_dir": "b2_search_demo",
+  "file_types": [
+    ".txt",
+    ".md",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".py"
+  ],
+  "top_k": 5,
+  "max_file_size_mb": 1e-06
+}

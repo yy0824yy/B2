@@ -1,0 +1,5 @@
+{
+  "code": "print('A' * 10000)",
+  "timeout_seconds": 3,
+  "max_output_chars": 1000
+}

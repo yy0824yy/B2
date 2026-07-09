@@ -1,0 +1,6 @@
+{
+  "path": "docs/agent_intro.txt",
+  "target_format": "markdown",
+  "output_filename": "agent_intro_summary.md",
+  "max_chars": 500
+}

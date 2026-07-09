@@ -1,0 +1,6 @@
+{
+  "path": "tables/results.csv",
+  "max_rows_preview": 5,
+  "describe": true,
+  "max_file_size_mb": 1e-06
+}

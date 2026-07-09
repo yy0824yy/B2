@@ -1,0 +1,7 @@
+{
+  "path": "docs/agent_intro.txt",
+  "target_format": "markdown",
+  "output_filename": "too_large_should_not_write.md",
+  "max_chars": 500,
+  "max_file_size_mb": 1e-06
+}

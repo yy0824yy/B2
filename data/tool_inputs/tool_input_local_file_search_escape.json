@@ -1,0 +1,6 @@
+{
+  "query": "root",
+  "root_dir": "../../root",
+  "file_types": [".txt", ".md"],
+  "top_k": 5
+}

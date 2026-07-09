@@ -1,0 +1,7 @@
+{
+  "path": "docs/agent_intro.txt",
+  "max_chars": 2000,
+  "allowed_roots": [
+    "../outputs"
+  ]
+}

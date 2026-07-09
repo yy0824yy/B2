@@ -1,0 +1,54 @@
+runtime:
+  default_mode: prompt_json
+
+# Backward-compatible single-model block used by the current B4 implementation.
+model:
+  backend: transformers
+  model_name_or_path: /root/siton-tmp/agent_work/Qwen3.5-4B
+  tokenizer_name_or_path: /root/siton-tmp/agent_work/Qwen3.5-4B
+  local_files_only: true
+  trust_remote_code: true
+  torch_dtype: bfloat16
+  device_map: auto
+
+models:
+  qwen3_5_4b:
+    backend: transformers
+    model_name_or_path: /root/siton-tmp/agent_work/Qwen3.5-4B
+    tokenizer_name_or_path: /root/siton-tmp/agent_work/Qwen3.5-4B
+    local_files_only: true
+    trust_remote_code: true
+    torch_dtype: bfloat16
+    device_map: auto
+
+routing:
+  default_model: qwen3_5_4b
+  profiles:
+    file_task: qwen3_5_4b
+    math_task: qwen3_5_4b
+    memory_task: qwen3_5_4b
+
+generation:
+  max_new_tokens: 1024
+  do_sample: false
+  temperature: 0
+  top_p: 1
+
+context:
+  max_input_tokens: 4096
+
+tool_calling:
+  mode: prompt_json
+  allow_multi_tool_calls: true
+  enable_plan_execute: true
+  max_tool_calls_per_message: 5
+  output_format:
+    content_field: content
+    tool_calls_field: tool_calls
+
+outputs:
+  save_raw_output: true
+  save_ai_message: true
+  save_prompt_text: true
+  save_eval_report: true
+  llm_calls_dir: llm_calls

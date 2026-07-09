@@ -1,0 +1,31 @@
+memory:
+  root_dir: ../memory
+  global_memory_dir: global
+  conversation_memory_dir: conversations
+  index_path: memory_index.json
+  max_memory_chars: 2000
+
+retrieval:
+  default_mode: id
+  enable_keyword: true
+  enable_vector: true
+  vector_index_path: memory_vector_index.json
+  top_k: 3
+  score_threshold: 0.0
+
+compression:
+  enable: true
+  max_saved_chars: 8000
+  max_context_chars: 3000
+  summary_memory_type: conversation
+
+update:
+  enable_conflict_mark: true
+  conflict_marker: CONFLICT
+  allow_overwrite: true
+
+outputs:
+  selected_memory_path: selected_memory.json
+  retrieval_report_path: memory_retrieval_report.json
+  saved_memory_path: saved_memory.json
+  log_path: memory_log.jsonl

@@ -1,0 +1,5 @@
+{
+  "code": "while True:\n    pass",
+  "timeout_seconds": 1,
+  "max_output_chars": 8000
+}

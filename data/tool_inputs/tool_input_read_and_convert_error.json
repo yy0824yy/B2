@@ -1,0 +1,6 @@
+{
+  "path": "docs/agent_intro.txt",
+  "target_format": "xml",
+  "output_filename": "bad.xml",
+  "max_chars": 500
+}
