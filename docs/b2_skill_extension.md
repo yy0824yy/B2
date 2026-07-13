@@ -54,4 +54,4 @@ B2 是 Agent 系统中的 Skill 工具函数模块，只负责实现可执行工
 
 ```bash
 bash scripts/run_b2_regression.sh
-ND
+```

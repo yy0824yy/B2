@@ -168,7 +168,13 @@ def _apply_risk_control(name: str, args: dict, definition: dict, risk_control: d
     if name in file_path_tools:
         max_file_size_mb = risk_control.get("max_file_size_mb")
         if isinstance(max_file_size_mb, (int, float)) and not isinstance(max_file_size_mb, bool) and max_file_size_mb > 0:
-            args["max_file_size_mb"] = float(max_file_size_mb)
+            requested = args.get("max_file_size_mb")
+            if requested is None or (
+                isinstance(requested, (int, float))
+                and not isinstance(requested, bool)
+                and requested > max_file_size_mb
+            ):
+                args["max_file_size_mb"] = float(max_file_size_mb)
 
         allowed_roots = risk_control.get("allowed_roots")
         if isinstance(allowed_roots, list) and allowed_roots:

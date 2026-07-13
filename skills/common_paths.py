@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
 
 from skills import resolve_data_path
 from skills.common_errors import OutputTooLargeError

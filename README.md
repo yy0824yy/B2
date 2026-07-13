@@ -1,514 +1,923 @@
-# 本地 Agent 框架（实训 B 方向）
+# B2：Skill 工具函数模块
 
-本项目使用 Python 3.10 实现一个本地文件驱动的 Agent 框架。B1–B5 均保留独立命令行入口，使用服务器本地 Qwen3.5-4B。
+本仓库为 Agent 实训项目的个人模块仓库，主要记录本人负责的 **B2：Skill 工具函数模块**。
 
-模块边界如下：
+B2 为完整 Agent 系统提供可以实际执行的底层工具能力，包括安全计算、本地文件读取、文件检索、表格分析、格式转换，以及进阶的复合工具、受限代码执行、统一错误处理和风险控制。
 
-| 模块 | 入口文件 | 职责 |
-|---|---|---|
-| B1 | `code/b1_agent_runtime.py` | Agent 总控、消息管理、循环控制和产物汇总。 |
-| B2 | `code/b2_run_skill.py` | 独立运行五个基础 Skill。 |
-| B3 | `code/b3_tool_layer.py` | 生成 tools schema，校验并执行 tool calls。 |
-| B4 | `code/b4_local_agent_llm.py` | 使用 mock 或本地 LLM 生成标准 AIMessage，不执行工具。 |
-| B5 | `code/b5_memory.py` | 查找、截断、保存 memory 文档并维护索引。 |
-| 完整演示 | `code/run_full_demo.py` | 调用 B1 跑通完整 Agent，并生成汇总报告。 |
+---
 
-B4的mock模式不真实加载、运行模型，作为无 GPU、无模型或模块联调时的调试模式。`prompt_json`模式则加载本地模型真实运行。
+## 1. 模块概述
 
-## 1. 环境准备
+### 1.1 模块名称
 
-所有模块统一使用项目根目录下的 `requirements.txt`。推荐每位同学新建自己的conda环境，安装步骤如下：
+`B2：Skill 工具函数模块`
+
+### 1.2 模块说明
+
+B2 模块负责实现 Agent 系统中可以被实际执行的工具函数，使 Agent 不仅能够生成文本，还能够完成计算、读取本地文件、检索资料、分析表格和生成结构化文件等操作。
+
+本模块支持两种使用方式：
+
+1. 通过 `code/b2_run_skill.py` 独立读取 JSON 输入并运行指定 Skill；
+2. 由 B3 工具层根据 `configs/tools.yaml` 动态加载并执行。
+
+B2 只负责实现可执行函数及其业务结果，不负责：
+
+- 调用大语言模型；
+- 生成 AIMessage；
+- 决定 Agent 的规划流程；
+- 管理对话记忆；
+- 生成 Tool Schema。
+
+各 Skill 返回可 JSON 序列化的 Python `dict`。B3 在此基础上进一步包装统一的 `SkillResult` 和 `ToolMessage`，并交回 Agent Runtime 继续执行。
+
+### 1.3 完成情况概览
+
+| 类型 | 完成情况 |
+|---|---|
+| 基础要求 | 已完成 calculator、file_reader、local_file_search、table_analyzer、format_converter 五个基础 Skill |
+| 进阶要求 | 已完成增强文件检索、复合 Skill、安全代码执行、统一错误码和风险限制 |
+| 可独立运行的演示 | 支持通过 `code/b2_run_skill.py` 读取 JSON 输入并独立执行 |
+| 与团队系统集成情况 | 已通过 B3 Tool Layer、`tools.yaml` 和 Tool Call 机制接入完整 Agent |
+| 回归测试 | B2 回归测试 23 项全部通过，`passed=23`、`failed=0` |
+| 安全测试 | 动态导入、反射访问、符号链接越界和风险上限测试均通过 |
+
+---
+
+## 2. 环境、模型与数据依赖
+
+### 2.1 运行环境
+
+| 项目 | 要求 |
+|---|---|
+| Python 版本 | 推荐 Python 3.10 |
+| 必要依赖 | 项目 `requirements.txt` 中声明的 Python 依赖 |
+| 是否需要模型 | 不需要 |
+| 是否需要 GPU | 不需要 |
+| 是否需要外部数据集 | 不需要 |
+
+B2 可以脱离大语言模型独立运行。模块中的计算、文件处理、检索和表格分析均在本地完成，不需要加载 Qwen 等模型。
+
+### 2.2 模型依赖
+
+本模块不依赖任何大语言模型，独立演示时无需下载模型。
+
+团队完整系统中的模型加载由 B4 模块负责，不属于 B2 的职责范围。
+
+### 2.3 数据集或样例数据依赖
+
+本模块不需要下载外部数据集，演示和测试数据均已包含在项目中。
+
+| 数据或文件 | 来源 | 项目内相对路径 | 用途 |
+|---|---|---|---|
+| 文本与 Markdown 样例 | 自行构造 / 项目自带 | `data/docs/` | 文件读取、文件检索和格式转换 |
+| CSV/TSV 表格 | 自行构造 / 项目自带 | `data/tables/`、`data/b2_search_demo/` | 表格分析和多格式检索 |
+| Skill 输入样例 | 自行构造 | `data/tool_inputs/` | 正常、异常和边界场景测试 |
+| Tool Call 样例 | 自行构造 | `data/messages/` | 验证 B3 对 B2 的加载和调用 |
+| 搜索演示文件 | 自行构造 | `data/b2_search_demo/` | 验证 txt、md、csv、tsv、json、py 检索 |
+
+### 2.4 安装步骤
 
 ```bash
-conda create -n your_env python=3.10 -y
-conda activate your_env
-export PYTHONNOUSERSITE=1
+conda create -n agent python=3.10 -y
+conda activate agent
+
 pip install -r requirements.txt
 ```
-其中"export PYTHONNOUSERSITE=1"的作用是：让Python启动时禁止加载用户级site-packages目录，保证只用当前环境自己的包
 
-模型使用Qwen3.5-4B
-统一配置文件为 `configs/model.yaml`，实际使用时需要把model_name_or_path和tokenizer_name_or_path改为模型所在的文件路径。
+以下演示命令默认从项目根目录执行。
 
-演示命令均从 `agent/code` 目录执行：
+---
 
-```bash
-cd agent/code
+## 3. 文件结构与接口边界
+
+### 3.1 文件结构
+
+以下只列出与 B2 模块直接相关的文件。
+
+```text
+B2/
+├── code/
+│   ├── b2_run_skill.py
+│   └── b3_tool_layer.py
+├── skills/
+│   ├── __init__.py
+│   ├── calculator.py
+│   ├── file_reader.py
+│   ├── local_file_search.py
+│   ├── table_analyzer.py
+│   ├── format_converter.py
+│   ├── read_and_convert.py
+│   ├── code_executor.py
+│   ├── common_errors.py
+│   └── common_paths.py
+├── configs/
+│   ├── tools.yaml
+│   └── tools_code_executor_enabled.yaml
+├── data/
+│   ├── tool_inputs/
+│   ├── messages/
+│   ├── docs/
+│   ├── tables/
+│   └── b2_search_demo/
+├── scripts/
+│   ├── check_b2_error_codes.py
+│   ├── render_b2_regression_report.py
+│   ├── run_b2_regression.py
+│   └── run_b2_regression.sh
+├── docs/
+│   ├── b2_skill_extension.md
+│   └── images/
+│       ├── b2_calculator_success.png
+│       ├── b2_file_reader_error.png
+│       ├── b2_local_file_search.png
+│       ├── b2_read_and_convert.png
+│       ├── b2_code_executor_sandbox.png
+│       └── b2_b3_code_executor_disabled.png
+└── README.md
 ```
 
-## 2. 公共数据格式
+### 3.2 主要文件说明
 
-### 2.1 SkillResult
+| 文件 / 模块 | 作用 |
+|---|---|
+| `code/b2_run_skill.py` | B2 独立命令行入口，负责读取输入、调用 Skill、包装结果和保存日志 |
+| `skills/calculator.py` | 安全计算算术表达式 |
+| `skills/file_reader.py` | 读取 data 目录中的本地文本文件 |
+| `skills/local_file_search.py` | 对本地多种格式文件进行排序检索 |
+| `skills/table_analyzer.py` | 分析 CSV 或 TSV 表格 |
+| `skills/format_converter.py` | 将文本转换为 Markdown 或 JSON 文件 |
+| `skills/read_and_convert.py` | 组合文件读取和格式转换 |
+| `skills/code_executor.py` | 在受限环境中执行 Python 代码 |
+| `skills/common_errors.py` | 将异常转换为统一错误码和错误结构 |
+| `skills/common_paths.py` | 统一处理路径、允许目录和文件大小限制 |
+| `code/b3_tool_layer.py` | B3 对 B2 的参数校验、动态加载、风险控制和结果包装 |
+| `configs/tools.yaml` | 定义基础工具集、高级工具集和默认风险控制 |
+| `scripts/run_b2_regression.py` | 执行完整 B2 回归测试 |
 
-B2 和 B3 使用以下 JSON 对象记录一次 Skill 执行：
+### 3.3 接口边界
+
+| 类型 | 来源 / 去向 | 数据格式 | 说明 |
+|---|---|---|---|
+| 独立输入 | 用户或测试脚本 | JSON 文件 | 由 `b2_run_skill.py` 读取 |
+| 函数输入 | B3 Tool Layer | Python 关键字参数 | 根据 Tool Call 中的 `args` 调用 |
+| 业务输出 | CLI 或 B3 | 可 JSON 序列化的 `dict` | 包含各 Skill 的实际业务结果 |
+| 包装输出 | B3 | SkillResult / ToolMessage | 包含状态、输入、输出、错误和耗时 |
+| 文件输出 | `outputs/` | JSON、JSONL、Markdown、JSON 文件 | 保存执行结果、生成文件和运行日志 |
+
+B2 与其他模块的边界如下：
+
+```text
+B1 / Agent Runtime
+        ↓ Tool Call
+B3 / Tool Layer
+        ↓ 参数校验、风险控制、动态加载
+B2 / Skill 函数
+        ↓ 业务结果 dict
+B3 / SkillResult 与 ToolMessage
+        ↓
+B1 继续执行后续 Agent 流程
+```
+
+---
+
+## 4. 基础要求实现与演示
+
+### 4.1 基础功能说明
+
+本模块完成了项目要求中的五个基础 Skill。
+
+| Skill | 主要输入 | 主要输出 | 功能 |
+|---|---|---|---|
+| `calculator` | `expression` | `result` | 安全计算算术表达式 |
+| `file_reader` | `path`、`max_chars` | 文件内容、字符数、来源、截断状态 | 读取 txt 或 md 文件 |
+| `local_file_search` | `query`、`root_dir`、`file_types`、`top_k` | 路径、分数、行号、摘要 | 检索本地文件 |
+| `table_analyzer` | `path`、`max_rows_preview`、`describe` | 行列数、列名、预览、统计结果 | 分析 CSV/TSV 表格 |
+| `format_converter` | `text`、`target_format`、`output_filename` | 转换文本、生成文件路径 | 转换为 Markdown 或 JSON |
+
+所有基础 Skill 均具备：
+
+- 输入类型和必填字段校验；
+- 正常输入样例；
+- 异常输入样例；
+- 可 JSON 序列化的输出；
+- 统一的状态、错误和耗时记录；
+- 独立命令行运行入口。
+
+### 4.2 基础功能实现路径
+
+| 文件 / 函数 | 作用 |
+|---|---|
+| `calculator.calculator` | 解析 AST，仅允许受支持的算术节点和运算符 |
+| `file_reader.file_reader` | 检查文件路径、格式、大小和最大返回字符数 |
+| `local_file_search.local_file_search` | 遍历文件、计算排序分数并生成摘要片段 |
+| `table_analyzer.table_analyzer` | 读取 CSV/TSV 数据并计算行列信息和数值统计 |
+| `format_converter.format_converter` | 将键值文本转换为 Markdown 或格式化 JSON |
+| `b2_run_skill.py` | 负责统一执行、异常捕获、结果保存和日志记录 |
+
+基础功能执行流程：
+
+```text
+输入 JSON
+→ 选择 Skill
+→ 参数检查
+→ 执行业务函数
+→ 捕获异常
+→ 生成 SkillResult
+→ 保存 JSON 结果与 JSONL 日志
+```
+
+### 4.3 基础功能输入格式与样例
+
+| Skill | 样例文件 | 主要字段 |
+|---|---|---|
+| calculator | `data/tool_inputs/tool_input_calculator.json` | `expression` |
+| file_reader | `data/tool_inputs/tool_input_file_reader.json` | `path`、`max_chars` |
+| local_file_search | `data/tool_inputs/tool_input_file_search.json` | `query`、`root_dir`、`file_types`、`top_k` |
+| table_analyzer | `data/tool_inputs/tool_input_table_analyzer.json` | `path`、`max_rows_preview`、`describe` |
+| format_converter | `data/tool_inputs/tool_input_format_converter.json` | `text`、`target_format`、`output_filename` |
+
+异常样例包括：
+
+| 样例文件 | 用途 |
+|---|---|
+| `data/tool_inputs/tool_input_calculator_error.json` | 验证非法算术表达式 |
+| `data/tool_inputs/tool_input_file_reader_error.json` | 验证文件不存在错误 |
+| `data/tool_inputs/tool_input_file_search_error.json` | 验证搜索参数不合法 |
+| `data/tool_inputs/tool_input_table_analyzer_error.json` | 验证表格路径或格式不合法 |
+| `data/tool_inputs/tool_input_format_converter_error.json` | 验证不支持的目标格式 |
+
+### 4.4 基础功能演示命令
+
+#### Calculator
+
+```bash
+python code/b2_run_skill.py \
+  --skill calculator \
+  --input data/tool_inputs/tool_input_calculator.json \
+  --outdir outputs/B2_skills/calculator
+```
+
+#### File Reader
+
+```bash
+python code/b2_run_skill.py \
+  --skill file_reader \
+  --input data/tool_inputs/tool_input_file_reader.json \
+  --outdir outputs/B2_skills/file_reader
+```
+
+#### Local File Search
+
+```bash
+python code/b2_run_skill.py \
+  --skill local_file_search \
+  --input data/tool_inputs/tool_input_file_search.json \
+  --outdir outputs/B2_skills/local_file_search
+```
+
+#### Table Analyzer
+
+```bash
+python code/b2_run_skill.py \
+  --skill table_analyzer \
+  --input data/tool_inputs/tool_input_table_analyzer.json \
+  --outdir outputs/B2_skills/table_analyzer
+```
+
+#### Format Converter
+
+```bash
+python code/b2_run_skill.py \
+  --skill format_converter \
+  --input data/tool_inputs/tool_input_format_converter.json \
+  --outdir outputs/B2_skills/format_converter
+```
+
+运行后应观察到：
+
+- 终端输出生成结果文件路径；
+- 输出目录中生成 `<skill_name>_result.json`；
+- 结果中包含 `status`、`input`、`output`、`error` 和 `latency_ms`；
+- 异常样例被转换为结构化错误，不会直接导致完整系统崩溃。
+
+### 4.5 基础功能输出格式
+
+统一结果示例：
 
 ```json
 {
   "skill_name": "calculator",
   "status": "success",
-  "input": {"expression": "23 * 17 + 9"},
-  "output": {"result": 400},
+  "input": {
+    "expression": "23 * 17 + 9"
+  },
+  "output": {
+    "result": 400
+  },
   "error": null,
-  "latency_ms": 0.5
+  "latency_ms": 0.044
 }
 ```
 
-失败时 `status` 为 `error`、`output` 为 `null`，`error` 包含异常类型和错误信息。
+主要输出文件：
 
-### 2.2 AIMessage
+| 输出文件 | 格式 | 说明 |
+|---|---|---|
+| `<skill>_result.json` | JSON | 最近一次 Skill 执行结果 |
+| `skill_run_log.jsonl` | JSONL | 多次运行的追加日志 |
+| `converted.md` / `converted.json` | Markdown / JSON | format_converter 生成的文件 |
 
-工具调用型 AIMessage：
+### 4.6 基础功能结果截图
 
-```json
-{
-  "role": "assistant",
-  "content": "",
-  "tool_calls": [
-    {
-      "id": "call_001",
-      "name": "file_reader",
-      "args": {"path": "docs/agent_intro.txt", "max_chars": 2000}
-    }
-  ]
-}
-```
+#### Calculator 正常执行
 
-最终回答型 AIMessage 的 `content` 非空，`tool_calls` 为空数组。
+输入表达式 `23 * 17 + 9`，返回计算结果 `400`，并记录输入、输出、执行状态和耗时。
 
-### 2.3 ToolMessage
+![Calculator 正常执行结果](docs/images/b2_calculator_success.png)
 
-```json
-{
-  "role": "tool",
-  "tool_call_id": "call_001",
-  "name": "file_reader",
-  "content": "{\"skill_name\":\"file_reader\",...}",
-  "status": "success"
-}
-```
+#### File Reader 异常处理
 
-`content` 是序列化后的 SkillResult JSON 字符串；`tool_call_id` 用于关联前面的 AIMessage tool call。
+当目标文件不存在时，模块返回结构化错误 `E_FILE_NOT_FOUND`，不会使主程序直接崩溃。
 
-## 3. B2：Skill 独立演示
+![File Reader 文件不存在错误](docs/images/b2_file_reader_error.png)
 
-入口：`code/b2_run_skill.py`
+---
 
-### 3.1 通用命令行输入
+## 5. 进阶要求实现与演示
 
-| 参数 | 说明 |
-|---|---|
-| `--skill` | Skill 名称：`calculator`、`file_reader`、`local_file_search`、`table_analyzer` 或 `format_converter`。 |
-| `--input` | 对应 Skill 的 JSON 输入文件。顶层必须是 JSON 对象。 |
-| `--outdir` | B2 输出目录。 |
-| `--data_root` | 可选的数据根目录；未提供时使用项目的 `data/`。 |
+### 5.1 选择的进阶要求
 
-### 3.2 每个 Skill 的输入文件
-
-| Skill | 正常输入文件 | 关键输入字段 | 异常输入样例 |
+| 进阶要求 | 是否完成 | 对应文件 / 函数 | 简要说明 |
 |---|---|---|---|
-| calculator | `data/tool_inputs/tool_input_calculator.json` | `expression`：数学表达式字符串。 | `tool_input_calculator_error.json` |
-| file_reader | `data/tool_inputs/tool_input_file_reader.json` | `path`：相对 `data/` 的 txt/md 路径；`max_chars`：最大返回字符数。 | `tool_input_file_reader_error.json` |
-| local_file_search | `data/tool_inputs/tool_input_file_search.json` | `query`、`root_dir`、`file_types`、`top_k`。 | `tool_input_file_search_error.json` |
-| table_analyzer | `data/tool_inputs/tool_input_table_analyzer.json` | `path`：CSV/TSV 路径；`max_rows_preview`；`describe`。 | `tool_input_table_analyzer_error.json` |
-| format_converter | `data/tool_inputs/tool_input_format_converter.json` | `text`；`target_format`：`markdown` 或 `json`；可选 `output_filename`。 | `tool_input_format_converter_error.json` |
+| 增强本地文件检索 | 是 | `skills/local_file_search.py` | 支持多格式、排序、行号和摘要 |
+| 复合 Skill | 是 | `skills/read_and_convert.py` | 将读取和格式转换组合为一次调用 |
+| 安全代码执行 | 是 | `skills/code_executor.py` | 提供超时、输出限制和沙箱检查 |
+| 统一错误码 | 是 | `skills/common_errors.py` | 将不同异常转换为统一错误结构 |
+| 文件与路径风险限制 | 是 | `skills/common_paths.py` | 提供允许目录、文件大小和真实路径检查 |
+| B3 风险控制 | 是 | `code/b3_tool_layer.py`、`configs/tools.yaml` | 高风险工具默认关闭并统一注入风险参数 |
+| 自动回归测试 | 是 | `scripts/run_b2_regression.py` | 自动执行正常、异常和集成测试 |
 
-文件类 Skill 的相对路径以 `data/` 为根。例如 `docs/agent_intro.txt` 实际对应 `data/docs/agent_intro.txt`。
+---
 
-### 3.3 演示命令
+### 5.2 进阶功能一：增强本地文件检索
 
-```bash
-python b2_run_skill.py --skill calculator --input ../data/tool_inputs/tool_input_calculator.json --outdir ../outputs/B2_skills
-python b2_run_skill.py --skill file_reader --input ../data/tool_inputs/tool_input_file_reader.json --outdir ../outputs/B2_skills
-python b2_run_skill.py --skill local_file_search --input ../data/tool_inputs/tool_input_file_search.json --outdir ../outputs/B2_skills
-python b2_run_skill.py --skill table_analyzer --input ../data/tool_inputs/tool_input_table_analyzer.json --outdir ../outputs/B2_skills
-python b2_run_skill.py --skill format_converter --input ../data/tool_inputs/tool_input_format_converter.json --outdir ../outputs/B2_skills
-```
+#### 功能说明
 
-### 3.4 B2 输出
+基础搜索只能判断关键词是否存在。增强后的 `local_file_search` 支持：
 
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B2_skills/calculator_result.json` | JSON 对象（SkillResult） | calculator 最近一次运行的输入、结果或错误、耗时。 |
-| `outputs/B2_skills/file_reader_result.json` | JSON 对象（SkillResult） | file_reader 最近一次运行结果；业务输出包含内容、字符数、来源和截断标志。 |
-| `outputs/B2_skills/local_file_search_result.json` | JSON 对象（SkillResult） | 文件搜索结果；每项包含路径、匹配分数和命中片段。 |
-| `outputs/B2_skills/table_analyzer_result.json` | JSON 对象（SkillResult） | 表格行列数、列名、预览和数值列统计。 |
-| `outputs/B2_skills/format_converter_result.json` | JSON 对象（SkillResult） | 转换后的 Markdown 或 JSON 文本，以及生成文件路径。 |
-| `outputs/B2_skills/skill_run_log.jsonl` | JSONL | B2 运行历史；每行记录时间、Skill、状态、结果路径和耗时。 |
+- txt、md、csv、tsv、json、py 多种文件格式；
+- 查询词词频统计；
+- IDF 权重；
+- 文件名匹配加分；
+- `SequenceMatcher` 模糊匹配；
+- 结果综合排序；
+- 返回最佳摘要片段；
+- 返回命中行号；
+- 文件大小限制；
+- 允许访问目录限制；
+- 符号链接真实路径检查；
+- 防止通过 symlink 读取允许目录以外的文件。
 
-同一个 Skill 再次运行时会覆盖对应的 `*_result.json`；日志采用追加写入。异常样例被正常捕获并写入 error SkillResult，CLI 仍返回 0。
+#### 实现路径
 
-## 4. B3：Tools Schema 与工具执行
-
-入口：`code/b3_tool_layer.py`
-
-### 4.1 输入文件
-
-| 输入文件 | 说明 |
+| 文件 / 函数 | 作用 |
 |---|---|
-| `configs/tools.yaml` | 定义 toolsets、每个工具的 Python 模块/函数、描述、输入参数、必填参数、返回说明和 `data_root`。 |
-| `data/messages/ai_message_with_tool_calls.json` | 工具执示演示的输入，正常file_reader调用的样例,包含标准 AIMessage 及其 `tool_calls`。 |
-| `data/messages/b3_tool_call_format_converter_valid.json` | 正常 format_converter 调用样例，验证 B3 注入 `output_dir` 并生成文件。 |
-| `data/messages/b3_tool_call_unknown_tool.json` | 未知工具错误样例。 |
-| `data/messages/b3_tool_call_missing_required.json` | 缺少必填参数错误样例。 |
-
-B3 会根据 Skill 函数签名自动注入 data_root 和 output_dir；前者用于读取文件类Skill定位输入文件夹data/，后者用于format_converter输出生成文件。
-
-### 4.2 演示命令
-
-生成tools_schema:
-```bash
-python b3_tool_layer.py --tools_config ../configs/tools.yaml --toolset basic_tools --export_schema --outdir ../outputs/B3_tools
-```
-执行tool_calls:
-```bash
-python b3_tool_layer.py --tools_config ../configs/tools.yaml --toolset basic_tools --tool_calls ../data/messages/ai_message_with_tool_calls.json --execute --outdir ../outputs/B3_tools
-```
-
-基础样例:
-```bash
-python b3_tool_layer.py --tools_config ../configs/tools.yaml --toolset basic_tools --tool_calls ../data/messages/b3_tool_call_format_converter_valid.json --execute --outdir ../outputs/B3_tools/format_converter_valid
-python b3_tool_layer.py --tools_config ../configs/tools.yaml --toolset basic_tools --tool_calls ../data/messages/b3_tool_call_unknown_tool.json --execute --outdir ../outputs/B3_tools/unknown_tool
-python b3_tool_layer.py --tools_config ../configs/tools.yaml --toolset basic_tools --tool_calls ../data/messages/b3_tool_call_missing_required.json --execute --outdir ../outputs/B3_tools/missing_required
-```
-
-错误样例不会让 CLI 崩溃；错误会写入 `tool_messages.json` 和 `tool_call_log.jsonl` 中的 `status=error` SkillResult。
-
-### 4.3 B3 输出
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B3_tools/tools_schema.json` | JSON 数组 | 当前 OpenAI 风格的函数工具说明schema；`x-returns` 描述工具返回值。 |
-| `outputs/B3_tools/tool_schema_report.json` | JSON 对象 | schema 导出报告，包含 toolset、工具数量和工具名称列表。 |
-| `outputs/B3_tools/tool_messages.json` | JSON 数组 | 本次执行生成的 ToolMessage 列表。 |
-| `outputs/B3_tools/tool_call_log.jsonl` | JSONL | 每个 tool call 的完整执行记录，含未转义 SkillResult、状态、参数和耗时。 |
-
-schema/report/tool messages 会被最近一次运行覆盖；tool-call 日志追加写入。
-
-## 5. B5：Memory 查找与保存
-
-入口：`code/b5_memory.py`
-
-### 5.1 输入文件
-
-| 输入文件 | 说明 |
-|---|---|
-| `configs/memory.yaml` | 记忆根目录、全局/对话目录、索引路径和最大注入字符数。 |
-| `memory/memory_index.json` | `memory_id → 元数据` 的索引，记录类型、标题、摘要、路径和时间。 |
-| `memory/global/*.md` | 全局记忆文档。 |
-| `memory/conversations/*.md` | 对话记忆文档。 |
-| `data/memory_inputs/memory_save_input.json` | 保存对话类型记忆的样例，包含 conversation ID、保存类型及三个来源文件路径。 |
-| `data/memory_inputs/memory_save_global_input.json` | 保存全局类型记忆的样例，会写入项目正式记忆目录 `memory/global/` 和 `memory/memory_index.json`。 |
-| `data/memory_inputs/sample_messages.json` | 演示保存记忆时使用的消息数组。 |
-| `data/memory_inputs/sample_trace.json` | 演示保存记忆时使用的 trace 对象。 |
-| `data/memory_inputs/sample_final_answer.md` | 演示保存记忆时使用的最终回答。 |
-| `configs/memory_small_limit.yaml` | 复用当前 `memory/`，仅降低 `max_memory_chars` 用于截断演示。 |
-
-演示B5的查找模式时，直接通过命令行参数传入。`memory_save_input.json` 中的三个来源路径相对于该 JSON 文件所在目录解析，不依赖 B1 输出。
-
-### 5.2 演示命令
-
-查找记忆:
-```bash
-python b5_memory.py --config ../configs/memory.yaml --select_memory_ids mem_conversation_conv_000 --use_global_memory true --query "Agent 系统如何调用工具？" --outdir ../outputs/B5_memory
-python b5_memory.py --config ../configs/memory.yaml --select_memory_ids mem_missing_001 --use_global_memory false --query "验证缺失 memory id 的错误记录。" --outdir ../outputs/B5_memory/missing_id
-python b5_memory.py --config ../configs/memory_small_limit.yaml --select_memory_ids mem_course_001 --use_global_memory false --query "验证 max_memory_chars 截断。" --outdir ../outputs/B5_memory/truncate
-```
-
-保存对话记忆
-```bash
-python b5_memory.py --config ../configs/memory.yaml --save_type conversation --save_input_path ../data/memory_inputs/memory_save_input.json --outdir ../outputs/B5_memory
-python b5_memory.py --config ../configs/memory.yaml --save_type global --save_input_path ../data/memory_inputs/memory_save_global_input.json --outdir ../outputs/B5_memory/save_global
-```
-
-B5 保存命令会更新项目正式记忆目录：生成或覆盖 `memory/conversations/*.md` / `memory/global/*.md`，并新增或更新 `memory/memory_index.json`。`memory_save_global_input.json` 使用唯一 `conversation_id=demo_global_memory_001`，避免覆盖已有示例。
-
-### 5.3 B5 输出
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B5_memory/selected_memory.json` | JSON 对象 | 本次选中的记忆内容、字符统计、截断标志和缺失 ID 错误。 |
-| `outputs/B5_memory/memory_log.jsonl` | JSONL | 记忆查找与保存历史。 |
-| `outputs/B5_memory/saved_memory.json` | JSON 对象 | 已保存记忆的 ID、类型、标题、摘要、文档路径、来源路径和时间。 |
-| `memory/conversations/conv_sample_001.md` | Markdown | 独立保存命令生成的对话记忆文档，内含最终回答、messages 和 trace。 |
-| `memory/global/demo_global_memory_001.md` | Markdown | 全局保存样例生成的全局记忆文档。 |
-| `memory/memory_index.json` | JSON 对象 | 保存后新增或更新对应记忆元数据。 |
-
-`selected_memory.json` 和 `saved_memory.json` 会覆盖；`memory_log.jsonl` 追加；索引和 Markdown 记忆文档会新增或更新。
-
-## 6. B4：真实调用模型 / Mock 调试决策
-
-入口：`code/b4_local_agent_llm.py`
-
-B4 只生成 AIMessage，不执行工具。
-
-### 6.1 输入文件
-
-| 输入文件 | 说明 |
-|---|---|
-| `configs/model.yaml` | 统一真实模型配置：服务器本地 Qwen3.5-4B、Transformers、bf16、`prompt_json`。 |
-| `data/messages/messages_no_tool.json` | 第一阶段独立运行输入，只含 system/user，真实模型应生成 tool call。 |
-| `data/messages/messages_with_tool.json` | 第二阶段独立运行输入，已含 ToolMessage，真实模型应生成最终回答。 |
-| `data/messages/messages_with_error_tool.json` | 已含失败 ToolMessage，验证模型直接说明失败并保持 `tool_calls=[]`。 |
-| `data/messages/tools_schema_basic.json` | B4个人演示使用的预设tools_schema工具说明，不依赖B3的预先运行。 |
-
-### 6.2 演示命令
-
-真实加载调用模型:
-B4 第一阶段，生成 tool_call：
-```bash
-python b4_local_agent_llm.py --model_config ../configs/model.yaml --messages ../data/messages/messages_no_tool.json --tools_schema ../data/messages/tools_schema_basic.json --mode prompt_json --outdir ../outputs/B4_llm/no_tool_real
-```
-
-B4 第二阶段，生成 final_answer：
-```bash
-python b4_local_agent_llm.py --model_config ../configs/model.yaml --messages ../data/messages/messages_with_tool.json --tools_schema ../data/messages/tools_schema_basic.json --mode prompt_json --outdir ../outputs/B4_llm/with_tool_real
-```
-
-B4处理工具调用失败的ToolMessage结果
-```bash
-python b4_local_agent_llm.py --model_config ../configs/model.yaml --messages ../data/messages/messages_with_error_tool.json --tools_schema ../data/messages/tools_schema_basic.json --mode prompt_json --outdir ../outputs/B4_llm/error_tool_real
-```
-
-mock调试模式:
-```bash
-python b4_local_agent_llm.py --model_config ../configs/model.yaml --messages ../data/messages/messages_no_tool.json --tools_schema ../data/messages/tools_schema_basic.json --mode mock --outdir ../outputs/B4_llm
-python b4_local_agent_llm.py --model_config ../configs/model.yaml --messages ../data/messages/messages_with_tool.json --tools_schema ../data/messages/tools_schema_basic.json --mode mock --outdir ../outputs/B4_llm
-```
-
-mock 不加载模型、不占用显存，适合无 GPU、无本地模型或其他模块同学联调，不作为正式基础演示截图。
-
-### 6.3 B4 输出
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B4_llm/<case>/raw_model_output.json` | JSON 对象 | 原始生成文本、解析候选、模式、backend、状态、错误和生成时间。若`status`为 `error`，说明模型输出未能解析成合法 AIMessagemock。mock模式也会生成该记录。 |
-| `outputs/B4_llm/<case>/ai_message.json` | JSON 对象（AIMessage） | 规范化后的工具调用或最终回答。 |
-| `outputs/B4_llm/<case>/llm_run_log.jsonl` | JSONL | B4 独立运行历史及产物路径。 |
-
-mock调试的演示命令共用 ../outputs/B4_llm，因此第二条会覆盖第一条的 raw_model_output.json 和 ai_message.json，但日志会追加。
-
-## 7. B1：Agent Runtime
-
-入口：`code/b1_agent_runtime.py`
-
-B1 支持两种明确的执行模式：`fixture` 用于完全隔离的个人演示，直接消费预设 memory、tools schema、AIMessage 和 ToolMessage；`integrated` 用于全系统演示，只通过 B3、B4、B5 的公开函数进行编排。
-
-### 7.1 直接输入文件
-
-#### 个人演示 fixture 模式
-
-| 输入文件 | 说明 |
-|---|---|
-| `data/b1_fixtures/b1_fixture_input.json` | B1 个人演示入口，设置 `execution_mode=fixture` 并引用全部预设响应。 |
-| `data/b1_fixtures/preset_memory.json` | 模拟 B5 返回的 selected memory。 |
-| `data/b1_fixtures/preset_ai_messages.json` | 模拟 B4 依次返回的工具调用 AIMessage 和最终回答 AIMessage。 |
-| `data/b1_fixtures/preset_tool_messages.json` | 按 `tool_call_id` 模拟 B3 返回的 ToolMessage。 |
-| `data/messages/tools_schema_basic.json` | 模拟 B3 返回的固定 tools schema。 |
-
-#### 全系统演示 integrated 模式
-
-| 输入文件 | 说明 |
-|---|---|
-| `data/runtime_input.json` | file_reader 主线任务，读取 `docs/agent_intro.txt` 并总结三条中文要点。 |
-| `data/runtime_input_0.json` | 无工具倾向任务，验证模型直接回答。 |
-| `data/runtime_input_2.json` | calculator 任务。 |
-| `data/runtime_input_3.json` | local_file_search 任务。 |
-| `data/runtime_input_4.json` | table_analyzer 任务。 |
-| `data/runtime_input_5.json` | format_converter 任务。 |
-| `configs/tools.yaml` | 传给 B3，确定可用工具及数据根目录。 |
-| `configs/memory.yaml` | 传给 B5，确定 memory 路径和长度上限。 |
-| `configs/model.yaml` | 统一真实模型配置。 |
-
-### 7.2 间接读取文件
-
-| 文件 | 读取原因 |
-|---|---|
-| `prompts/local_tool_agent.txt` | fixture 和 integrated 输入指定的 SystemMessage 模板。 |
-| `memory/memory_index.json`、`memory/global/*.md` | 仅 integrated 模式读取；B5 查找并返回 memory 上下文。 |
-| `data/docs/agent_intro.txt` | integrated file_reader 流程实际读取；fixture 模式使用预设 ToolMessage。 |
-
-### 7.3 演示命令
-
-个人演示 fixture 模式：
-
-```bash
-python b1_agent_runtime.py --input ../data/b1_fixtures/b1_fixture_input.json --outdir ../outputs/B1_fixture
-```
-
-该命令不会调用 B2–B5。
-
-全系统 integrated 调试模式：
-
-```bash
-python b1_agent_runtime.py --input ../data/runtime_input.json --tools_config ../configs/tools.yaml --memory_config ../configs/memory.yaml --model_config ../configs/model.yaml --llm_mode mock --outdir ../outputs/B1_runtime
-```
-
-该命令以 B1 为入口真实调用 B3、B4、B5，但 LLM 使用mock；正式全系统演示推荐使用下一节的真实模型 full demo，或将'--llm_mode mock'改为'--llm_mode prompt_json'。
-
-### 7.4 B1 输出
-
-#### 个人演示 fixture 模式
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B1_fixture/messages.json` | JSON 数组 | B1 根据预设响应维护出的完整消息序列，顶层固定为数组。 |
-| `outputs/B1_fixture/trace.json` | JSON 对象 | B1 的分支判断、消息追加、工具轮次和最终状态。 |
-| `outputs/B1_fixture/final_answer.md` | Markdown | 从预设最终 AIMessage 提取的最终回答。 |
-
-fixture模式只生成以上三个文件，不生成 runtime log、memory文档或其他模块的产物。
-
-#### 全系统演示 integrated 模式
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/B1_runtime/messages.json` | JSON 数组 | 完整消息序列，顶层固定为数组。 |
-| `outputs/B1_runtime/trace.json` | JSON 对象 | 运行状态、工具轮次、LLM 次数、每轮 AI/ToolMessage、memory 保存状态和错误。 |
-| `outputs/B1_runtime/final_answer.md` | Markdown | 最终给用户的回答。 |
-| `outputs/B1_runtime/selected_memory.json` | JSON 对象 | B1 调用 B5 后保存的 memory 选择结果。 |
-| `outputs/B1_runtime/tools_schema.json` | JSON 数组 | B1 调用 B3 后保存的当前工具 schema。 |
-| `outputs/B1_runtime/tool_schema_report.json` | JSON 对象 | 当前 toolset 的 schema 摘要。 |
-| `outputs/B1_runtime/tool_messages.json` | JSON 数组 | 本次 Agent 运行累计产生的 ToolMessage。 |
-| `outputs/B1_runtime/tool_call_log.jsonl` | JSONL | B3 工具执行明细。 |
-| `outputs/B1_runtime/saved_memory.json` | JSON 对象 | B5 保存本轮对话后的结果。 |
-| `outputs/B1_runtime/memory_log.jsonl` | JSONL | B1 运行期间的 memory 查找和保存记录。 |
-| `outputs/B1_runtime/runtime_log.jsonl` | JSONL | B1 每次完整任务的状态、模式、轮次、调用数和总耗时。 |
-| `outputs/B1_runtime/llm_calls/llm_call_NNN_raw_model_output.json` | JSON 对象 | 第 N 次 B4 调用的原始输出记录。 |
-| `outputs/B1_runtime/llm_calls/llm_call_NNN_ai_message.json` | JSON 对象 | 第 N 次 B4 调用生成的标准 AIMessage。 |
-| `outputs/B1_runtime/llm_calls/llm_run_log.jsonl` | JSONL | 本次 B1 运行内所有 B4 调用的日志。 |
-| `memory/conversations/conv_001.md` | Markdown | B1 按 `save_memory=conversation` 保存的对话 memory。 |
-| `memory/memory_index.json` | JSON 对象 | B1 保存 memory 后更新的索引。 |
-
-## 8. 完整一键演示
-
-入口：`code/run_full_demo.py`
-
-### 8.1 输入文件
-
-输入与 B1 相同：
-
-- `data/runtime_input.json`
-- `configs/tools.yaml`
-- `configs/memory.yaml`
-- `configs/model.yaml`
-- 以上配置间接引用的 prompt、memory 和演示文档
-
-### 8.2 命令
-
-```bash
-python run_full_demo.py --input ../data/runtime_input.json --tools_config ../configs/tools.yaml --memory_config ../configs/memory.yaml --model_config ../configs/model.yaml --llm_mode prompt_json --outdir ../outputs/full_demo
-```
-
-该正式命令会按 `runtime_input.json` 中的 `save_memory=conversation` 更新 `memory/conversations/conv_001.md` 和 `memory/memory_index.json`。重复演示前请确认是否接受覆盖该 conversation memory。
-
-### 8.3 输出
-
-`run_full_demo.py` 使用 `outputs/full_demo` 作为 B1 integrated 模式的 outdir，因此会生成 integrated 模式的完整 artifacts，并额外生成：
-
-| 输出文件 | 格式 | 说明 |
-|---|---|---|
-| `outputs/full_demo/demo_report.md` | Markdown | 汇总 conversation、运行状态、消息流、工具轮次、LLM 次数、memory 数量、工具数量、最终回答和文件清单。 |
-
-典型成功演示的 `messages.json` 角色顺序为：
+| `_normalize_extensions` | 校验并标准化文件扩展名 |
+| `_query_terms` | 拆分和校验查询词 |
+| `_document_frequency` | 计算查询词文档频率 |
+| `_line_score` | 计算单行关键词和模糊匹配得分 |
+| `_best_snippet` | 提取最佳命中片段和行号 |
+| `_resolve_search_file` | 解析真实路径并阻止符号链接越界 |
+| `local_file_search` | 完成遍历、读取、排序和结果返回 |
+
+处理流程：
 
 ```text
-system → user → assistant(tool_calls) → tool → assistant(final)
+遍历候选文件
+→ 解析真实路径
+→ 检查 allowed_roots
+→ 检查文件大小
+→ 读取文本
+→ 计算词频与 IDF
+→ 计算模糊匹配分数
+→ 提取最佳片段
+→ 排序并返回 top_k
 ```
 
-## 9. CLI 退出码
+#### 输入格式与样例
 
-| 退出码 | 含义 |
+```json
+{
+  "query": "Agent 工具调用",
+  "root_dir": "docs",
+  "file_types": ["txt", "md"],
+  "top_k": 5
+}
+```
+
+#### 演示命令
+
+```bash
+python code/b2_run_skill.py \
+  --skill local_file_search \
+  --input data/tool_inputs/tool_input_local_file_search_advanced.json \
+  --outdir outputs/B2_advanced/local_file_search
+```
+
+#### 输出格式
+
+| 字段 | 格式 | 说明 |
+|---|---|---|
+| `path` | 字符串 | 相对于 data 根目录的文件路径 |
+| `score` | 数值 | 综合相关性得分 |
+| `line_start` | 整数 | 摘要开始行 |
+| `line_end` | 整数 | 摘要结束行 |
+| `snippet` | 字符串 | 最相关的文本片段 |
+
+#### 示例图片
+
+![增强本地文件检索结果](docs/images/b2_local_file_search.png)
+
+---
+
+### 5.3 进阶功能二：复合 Skill `read_and_convert`
+
+#### 功能说明
+
+`read_and_convert` 将两个连续步骤组合为一次工具调用：
+
+1. 读取本地 txt 或 Markdown 文件；
+2. 将读取内容转换为 Markdown 或 JSON；
+3. 将转换结果写入输出目录。
+
+相比 Agent 分别调用 `file_reader` 和 `format_converter`，复合 Skill 可以减少工具调用轮数，并降低中间文本在消息链中的传输开销。
+
+#### 实现路径
+
+| 文件 / 函数 | 作用 |
 |---|---|
-| 0 | 成功，或业务错误已被捕获并写入结构化产物。 |
-| 1 | 配置、输入文件、解析、模块加载、模型依赖或输出目录等致命错误。 |
-| 2 | argparse 参数使用错误。 |
+| `skills/read_and_convert.py` | 组合读取和转换流程 |
+| `skills/file_reader.py` | 提供安全文件读取 |
+| `skills/format_converter.py` | 提供格式转换与文件写入 |
+| `configs/tools.yaml` | 将复合 Skill 注册到 `advanced_tools` |
 
-## 10.附录  `outputs/` 文件说明
+执行流程：
 
-本节描述输出目录中的文件。
+```text
+文件路径
+→ 安全读取
+→ 按 max_chars 截断
+→ 转换目标格式
+→ 写入 generated 目录
+→ 返回源文件、目标格式、输出路径和字符数
+```
 
-### 10.1 `outputs/B1_fixture/`
+#### 输入格式与样例
 
-| 输出文件 | 直接生成者 | 含义 | 格式 |
-|---|---|---|---|
-| `messages.json` | `b1_agent_runtime.py` fixture 模式 | 使用预设模块响应构造的完整 Agent 消息序列。 | JSON 数组 |
-| `trace.json` | `b1_agent_runtime.py` fixture 模式 | B1 个人演示的轮次、分支、AIMessage 和 ToolMessage 轨迹。 | JSON 对象 |
-| `final_answer.md` | `b1_agent_runtime.py` fixture 模式 | B1 从预设最终 AIMessage 中得到的回答。 | Markdown |
+```json
+{
+  "path": "docs/agent_intro.txt",
+  "target_format": "markdown",
+  "output_filename": "agent_intro_summary.md",
+  "max_chars": 500
+}
+```
 
-### 10.2 `outputs/B2_skills/`
+#### 演示命令
 
-| 输出文件 | 生成代码 | 含义 | 格式 |
-|---|---|---|---|
-| `calculator_result.json` | `b2_run_skill.py` | calculator 最近一次 SkillResult。 | JSON 对象 |
-| `file_reader_result.json` | `b2_run_skill.py` | file_reader 最近一次 SkillResult。 | JSON 对象 |
-| `local_file_search_result.json` | `b2_run_skill.py` | local_file_search 最近一次 SkillResult。 | JSON 对象 |
-| `table_analyzer_result.json` | `b2_run_skill.py` | table_analyzer 最近一次 SkillResult。 | JSON 对象 |
-| `format_converter_result.json` | `b2_run_skill.py` | format_converter 最近一次 SkillResult，包含 `formatted_text` 和 `generated_file_path`。 | JSON 对象 |
-| `skill_run_log.jsonl` | `b2_run_skill.py` | 五类 Skill 的累计运行日志。 | JSONL |
+```bash
+python code/b2_run_skill.py \
+  --skill read_and_convert \
+  --input data/tool_inputs/tool_input_read_and_convert.json \
+  --outdir outputs/B2_advanced/read_and_convert
+```
 
-### 10.3 `outputs/B3_tools/`
+#### 输出格式
 
-| 输出文件 | 生成代码 | 含义 | 格式 |
-|---|---|---|---|
-| `tools_schema.json` | `b3_tool_layer.py --export_schema` | `basic_tools` 的模型工具说明。 | JSON 数组 |
-| `tool_schema_report.json` | `b3_tool_layer.py --export_schema` | 工具 schema 数量与名称摘要。 | JSON 对象 |
-| `tool_messages.json` | `b3_tool_layer.py --execute` | 本次 tool calls 对应的 ToolMessage。 | JSON 数组 |
-| `tool_call_log.jsonl` | `b3_tool_layer.py --execute` | tool calls 的累计执行明细。 | JSONL |
+| 字段 | 格式 | 说明 |
+|---|---|---|
+| `source` | 字符串 | 源文件相对路径 |
+| `target_format` | 字符串 | 目标格式 |
+| `output_path` | 字符串 | 生成文件路径 |
+| `num_chars` | 整数 | 转换字符数 |
+| `truncated` | 布尔值 | 是否发生截断 |
 
-### 10.4 `outputs/B4_llm/`
+#### 示例图片
 
-| 输出文件 | 生成代码 | 含义 | 格式 |
-|---|---|---|---|
-| `<case>/raw_model_output.json` | `b4_local_agent_llm.py` | B4 独立运行案例的原始输出和解析状态。 | JSON 对象 |
-| `<case>/ai_message.json` | `b4_local_agent_llm.py` | B4 独立运行案例的规范化 AIMessage。 | JSON 对象 |
-| `<case>/llm_run_log.jsonl` | `b4_local_agent_llm.py` | B4 独立运行案例的运行日志。 | JSONL |
+![Read and Convert 执行结果](docs/images/b2_read_and_convert.png)
 
-### 10.5 `outputs/B5_memory/`
+---
 
-| 输出文件 | 生成代码 | 含义 | 格式 |
-|---|---|---|---|
-| `selected_memory.json` | `b5_memory.py` 查找模式 | 最近一次 memory 选择及截断结果。 | JSON 对象 |
-| `saved_memory.json` | `b5_memory.py` 保存模式 | 最近一次 memory 保存结果和目标路径。 | JSON 对象 |
-| `memory_log.jsonl` | `b5_memory.py` | memory 查找/保存累计日志。 | JSONL |
+### 5.4 进阶功能三：受限代码执行 `code_executor`
 
-### 10.6 `outputs/B1_runtime/`
+#### 功能说明
 
-| 输出文件 | 直接生成者 | 含义 | 格式 |
-|---|---|---|---|
-| `messages.json` | `b1_agent_runtime.py` | 完整 Agent 消息序列。 | JSON 数组 |
-| `trace.json` | `b1_agent_runtime.py` | 完整运行轨迹、轮次、状态和错误。 | JSON 对象 |
-| `final_answer.md` | `b1_agent_runtime.py` | 最终回答。 | Markdown |
-| `runtime_log.jsonl` | `b1_agent_runtime.py` | B1 累计任务日志。 | JSONL |
-| `selected_memory.json` | `b5_memory.load_memory`，由 B1 指定 outdir | 注入消息前选择的 memory。 | JSON 对象 |
-| `memory_log.jsonl` | `b5_memory.py`，由 B1 调用 | 本轮 memory 查找及保存日志。 | JSONL |
-| `saved_memory.json` | `b5_memory.save_memory`，由 B1 调用 | 本轮对话 memory 保存结果。 | JSON 对象 |
-| `tools_schema.json` | `b3_tool_layer.get_tools_schema`，由 B1 调用 | 本轮可用工具 schema。 | JSON 数组 |
-| `tool_schema_report.json` | `b3_tool_layer.py`，由 B1 调用 | 本轮工具集摘要。 | JSON 对象 |
-| `tool_messages.json` | B3 生成、B1 汇总 | 本轮所有 ToolMessage。 | JSON 数组 |
-| `tool_call_log.jsonl` | `b3_tool_layer.execute_tool_calls`，由 B1 调用 | 本轮工具执行明细。 | JSONL |
-| `llm_calls/llm_call_001_raw_model_output.json` | `b4_local_agent_llm.generate_ai_message` | 第一次 LLM 决策的原始输出。 | JSON 对象 |
-| `llm_calls/llm_call_001_ai_message.json` | `b4_local_agent_llm.generate_ai_message` | 第一次标准 AIMessage，包含 tool call。 | JSON 对象 |
-| `llm_calls/llm_call_002_raw_model_output.json` | `b4_local_agent_llm.generate_ai_message` | 第二次 LLM 决策的原始输出。 | JSON 对象 |
-| `llm_calls/llm_call_002_ai_message.json` | `b4_local_agent_llm.generate_ai_message` | 第二次标准 AIMessage，包含 final content。 | JSON 对象 |
-| `llm_calls/llm_run_log.jsonl` | `b4_local_agent_llm.py`，由 B1 调用 | 本轮两次 LLM 调用日志。 | JSONL |
+`code_executor` 用于在本地执行受限 Python 代码。
 
-### 10.7 `outputs/full_demo/`
+由于代码执行属于高风险能力，该工具默认不会在基础工具集中开启，只有使用明确允许代码执行的配置时才能被 B3 调用。
 
-| 输出文件 | 直接生成者 | 含义 | 格式 |
-|---|---|---|---|
-| `messages.json` | `b1_agent_runtime.py`，由 `run_full_demo.py` 调用 | 完整演示消息序列。 | JSON 数组 |
-| `trace.json` | `b1_agent_runtime.py` | 完整演示运行轨迹。 | JSON 对象 |
-| `final_answer.md` | `b1_agent_runtime.py` | 完整演示最终回答。 | Markdown |
-| `runtime_log.jsonl` | `b1_agent_runtime.py` | 完整演示运行日志。 | JSONL |
-| `selected_memory.json` | `b5_memory.load_memory` | 完整演示选择的 memory。 | JSON 对象 |
-| `memory_log.jsonl` | `b5_memory.py` | 完整演示的 memory 查找/保存日志。 | JSONL |
-| `saved_memory.json` | `b5_memory.save_memory` | 完整演示保存的对话 memory 信息。 | JSON 对象 |
-| `tools_schema.json` | `b3_tool_layer.get_tools_schema` | 完整演示使用的工具 schema。 | JSON 数组 |
-| `tool_schema_report.json` | `b3_tool_layer.py` | 完整演示工具集摘要。 | JSON 对象 |
-| `tool_messages.json` | B3 生成、B1 汇总 | 完整演示产生的 ToolMessage。 | JSON 数组 |
-| `tool_call_log.jsonl` | `b3_tool_layer.execute_tool_calls` | 完整演示工具执行明细。 | JSONL |
-| `llm_calls/llm_call_001_raw_model_output.json` | `b4_local_agent_llm.py` | 第一次 LLM 原始输出。 | JSON 对象 |
-| `llm_calls/llm_call_001_ai_message.json` | `b4_local_agent_llm.py` | 第一次 AIMessage，包含 tool call。 | JSON 对象 |
-| `llm_calls/llm_call_002_raw_model_output.json` | `b4_local_agent_llm.py` | 第二次 LLM 原始输出。 | JSON 对象 |
-| `llm_calls/llm_call_002_ai_message.json` | `b4_local_agent_llm.py` | 第二次 AIMessage，包含最终回答。 | JSON 对象 |
-| `llm_calls/llm_run_log.jsonl` | `b4_local_agent_llm.py` | 完整演示 LLM 调用日志。 | JSONL |
-| `demo_report.md` | `run_full_demo.py` | 对完整演示状态、数据流、最终回答和文件清单的汇总。 | Markdown |
+当前安全措施包括：
+
+- 使用 AST 解析并检查代码；
+- 禁止危险模块导入；
+- 禁止 `importlib` 动态导入；
+- 禁止 `eval`、`exec`、`compile`、`open` 等函数；
+- 禁止 `getattr`、`setattr`、`globals`、`locals` 等反射能力；
+- 禁止访问 `__class__`、`__builtins__` 等双下划线名称或属性；
+- 在独立临时目录中执行；
+- 使用 Python `-I` 隔离模式；
+- 禁止程序读取标准输入；
+- 限制执行时间；
+- 限制 stdout 和 stderr 长度；
+- 执行结束后自动删除临时目录。
+
+#### 主要风险限制
+
+| 限制 | 默认值 |
+|---|---:|
+| 最大执行时间 | 3 秒 |
+| 最大输出字符数 | 8000 |
+| 是否默认启用 | 否 |
+| 危险模块导入 | 禁止 |
+| 动态导入和反射访问 | 禁止 |
+| 双下划线属性访问 | 禁止 |
+
+#### 输入格式与样例
+
+正常执行样例：
+
+```json
+{
+  "code": "print(23 * 17 + 9)",
+  "timeout_seconds": 3,
+  "max_output_chars": 8000
+}
+```
+
+沙箱违规样例：
+
+```json
+{
+  "code": "import socket\nprint('network')",
+  "timeout_seconds": 3,
+  "max_output_chars": 8000
+}
+```
+
+#### 演示命令
+
+正常代码执行：
+
+```bash
+python code/b2_run_skill.py \
+  --skill code_executor \
+  --input data/tool_inputs/tool_input_code_executor.json \
+  --outdir outputs/B2_advanced/code_executor_normal
+```
+
+沙箱违规测试：
+
+```bash
+python code/b2_run_skill.py \
+  --skill code_executor \
+  --input data/tool_inputs/tool_input_code_executor_sandbox_error.json \
+  --outdir outputs/B2_advanced/code_executor_sandbox_error
+```
+
+超时测试：
+
+```bash
+python code/b2_run_skill.py \
+  --skill code_executor \
+  --input data/tool_inputs/tool_input_code_executor_timeout.json \
+  --outdir outputs/B2_advanced/code_executor_timeout
+```
+
+#### 输出格式
+
+当代码尝试导入受限模块时，返回：
+
+```json
+{
+  "status": "error",
+  "output": null,
+  "error": {
+    "code": "E_SANDBOX_VIOLATION",
+    "type": "SandboxViolationError",
+    "message": "blocked import: socket",
+    "retriable": false
+  }
+}
+```
+
+#### 示例图片
+
+![Code Executor 沙箱拦截结果](docs/images/b2_code_executor_sandbox.png)
+
+> 说明：当前实现属于课程项目中的受限代码执行环境，并不等同于 Docker、虚拟机或操作系统低权限用户提供的生产级强隔离沙箱。
+
+---
+
+### 5.5 进阶功能四：统一错误处理
+
+#### 功能说明
+
+`skills/common_errors.py` 将 Python 异常转换为统一的结构化错误。
+
+统一错误结构：
+
+```json
+{
+  "code": "E_FILE_NOT_FOUND",
+  "type": "FileNotFoundError",
+  "message": "file not found: docs/missing.txt",
+  "retriable": false
+}
+```
+
+主要错误码：
+
+| 错误码 | 典型场景 |
+|---|---|
+| `E_VALIDATION` | 参数类型错误、缺少字段或数值范围非法 |
+| `E_FILE_NOT_FOUND` | 输入文件不存在 |
+| `E_PERMISSION_DENIED` | 文件路径超出允许目录 |
+| `E_UNSUPPORTED_FORMAT` | 输入或目标格式不支持 |
+| `E_SANDBOX_VIOLATION` | 代码违反沙箱限制 |
+| `E_TIMEOUT` | 代码执行超过最大时间 |
+| `E_OUTPUT_TOO_LARGE` | 文件或程序输出超过上限 |
+
+统一错误处理使 B1 和 B3 不需要根据不同 Skill 解析不同异常类型。
+
+---
+
+### 5.6 进阶功能五：路径和风险控制
+
+#### 文件路径控制
+
+`skills/common_paths.py` 提供：
+
+- data 根目录路径解析；
+- 相对路径规范化；
+- `allowed_roots` 检查；
+- 文件大小检查；
+- 符号链接真实路径检查；
+- 越界路径拒绝。
+
+文件类工具在实际读取文件前会检查解析后的真实路径，防止通过 `../` 或符号链接访问允许目录之外的文件。
+
+#### 风险控制配置
+
+默认配置示例：
+
+```yaml
+risk_control:
+  code_executor_enabled: false
+  max_file_size_mb: 5
+  max_output_chars: 8000
+  allowed_roots:
+    - ../data
+    - ../outputs
+```
+
+风险控制规则：
+
+- `code_executor` 默认关闭；
+- 文件类工具不能突破最大文件大小；
+- 调用方设置更严格的限制时，保留更严格限制；
+- 调用方设置更宽松的限制时，压缩到系统上限；
+- 文件只能位于配置允许的目录中。
+
+---
+
+### 5.7 自动回归测试
+
+#### 演示命令
+
+Linux 环境：
+
+```bash
+bash scripts/run_b2_regression.sh
+```
+
+也可以直接运行 Python 脚本：
+
+```bash
+python scripts/run_b2_regression.py
+```
+
+#### 回归结果
+
+```text
+total: 23
+passed: 23
+failed: 0
+all_passed: true
+```
+
+回归测试覆盖：
+
+- 五个基础 Skill 正常执行；
+- 增强文件检索；
+- 路径越界；
+- 文件大小限制；
+- `read_and_convert` 正常和异常流程；
+- `code_executor` 正常执行；
+- 沙箱违规；
+- 执行超时；
+- 输出超限；
+- B3 高级 Tool Schema；
+- B3 执行复合 Skill；
+- B3 默认禁用代码执行；
+- B3 显式启用代码执行；
+- 统一错误码映射。
+
+额外定向安全测试覆盖：
+
+- 正常代码仍可执行；
+- `importlib` 动态导入被拒绝；
+- 双下划线反射访问被拒绝；
+- Linux 符号链接越界被拒绝；
+- 文件大小上限合并逻辑正确。
+
+---
+
+## 6. 与团队系统的集成说明
+
+### 6.1 集成方式
+
+B2 通过 B3 Tool Layer 接入团队完整 Agent。
+
+完整调用链：
+
+```text
+用户输入
+→ B1 Agent Runtime
+→ B4 或 Mock LLM 生成 Tool Call
+→ B3 读取 tools.yaml
+→ B3 校验工具名称和参数
+→ B3 应用 risk_control
+→ B3 动态导入 B2 Skill
+→ B2 返回业务结果 dict
+→ B3 包装为 SkillResult 和 ToolMessage
+→ B1 将工具结果加入消息链
+→ Agent 继续生成最终回答
+```
+
+### 6.2 Tool 配置
+
+`configs/tools.yaml` 定义了两个工具集合：
+
+```yaml
+toolsets:
+  basic_tools:
+    - calculator
+    - file_reader
+    - local_file_search
+    - table_analyzer
+    - format_converter
+
+  advanced_tools:
+    - calculator
+    - file_reader
+    - local_file_search
+    - table_analyzer
+    - format_converter
+    - read_and_convert
+    - code_executor
+```
+
+B3 根据每个工具的以下配置生成 Tool Schema，并在收到 Tool Call 后执行对应函数：
+
+- `module`
+- `function`
+- `description`
+- `parameters`
+- `required`
+- `returns`
+- `risk_level`
+
+### 6.3 B3 集成演示
+
+导出高级工具 Schema：
+
+```bash
+python code/b3_tool_layer.py \
+  --tools_config configs/tools.yaml \
+  --toolset advanced_tools \
+  --export_schema \
+  --outdir outputs/B3_advanced/schema
+```
+
+执行复合 Skill：
+
+```bash
+python code/b3_tool_layer.py \
+  --tools_config configs/tools.yaml \
+  --toolset advanced_tools \
+  --tool_calls data/messages/b3_tool_call_read_and_convert_valid.json \
+  --execute \
+  --outdir outputs/B3_advanced/read_and_convert
+```
+
+默认配置下测试 `code_executor`：
+
+```bash
+python code/b3_tool_layer.py \
+  --tools_config configs/tools.yaml \
+  --toolset advanced_tools \
+  --tool_calls data/messages/b3_tool_call_code_executor_valid.json \
+  --execute \
+  --outdir outputs/B3_advanced/code_executor_disabled
+```
+
+默认配置中：
+
+```yaml
+code_executor_enabled: false
+```
+
+因此 B3 会返回 `E_SANDBOX_VIOLATION`，拒绝执行高风险代码工具。
+
+![B3 默认禁用 Code Executor](docs/images/b2_b3_code_executor_disabled.png)
+
+使用显式开启代码执行的配置：
+
+```bash
+python code/b3_tool_layer.py \
+  --tools_config configs/tools_code_executor_enabled.yaml \
+  --toolset advanced_tools \
+  --tool_calls data/messages/b3_tool_call_code_executor_valid.json \
+  --execute \
+  --outdir outputs/B3_advanced/code_executor_enabled
+```
+
+### 6.4 联调过程中解决的问题
+
+在团队联调过程中，主要处理了以下接口问题：
+
+| 问题 | 处理方式 |
+|---|---|
+| 默认配置中缺少 `advanced_tools` | 补全高级工具集及风险控制配置 |
+| B3 需要统一处理不同 Skill 异常 | 增加 `common_errors.py` 和统一错误码 |
+| 文件类工具需要统一注入安全参数 | B3 注入 `max_file_size_mb` 和 `allowed_roots` |
+| 调用方较严格的文件上限被覆盖 | 修改为保留调用方更严格限制 |
+| 高风险代码工具不应默认执行 | 增加 `code_executor_enabled` 开关并默认关闭 |
+| 本地检索存在符号链接越界风险 | 在读取每个文件前重新检查真实路径 |
+| AST 沙箱存在动态导入绕过风险 | 禁止动态导入、反射函数和双下划线访问 |
+
+### 6.5 集成验证结果
+
+目前已完成以下集成验证：
+
+- B3 可以生成基础和高级工具 Schema；
+- B3 可以加载并执行五个基础 Skill；
+- B3 可以执行 `read_and_convert`；
+- B3 默认拒绝执行高风险 `code_executor`；
+- 使用明确开启配置后，B3 可以执行正常代码；
+- B2 与 B3 相关回归测试全部通过；
+- 合并后的团队 `master` 可以完成 mock 模式的完整 Agent 演示。
+
+mock 模式主要验证模块链路和接口正确性，不代表真实大语言模型的工具选择和回答质量。
+
+---
+
+## 7. 已知问题与后续改进
+
+| 问题 | 当前原因 | 后续改进 |
+|---|---|---|
+| `code_executor` 不是操作系统级强隔离 | 当前主要使用 AST、独立进程、临时目录和资源限制 | 使用 Docker、低权限用户、容器沙箱或虚拟机执行 |
+| 本地检索仍属于轻量关键词检索 | 当前采用词频、IDF 和模糊匹配 | 增加向量索引、Embedding 和语义召回 |
+| 大文件检索需要读取完整文本 | 当前面向课程样例和中小型本地文件 | 增加流式读取、分块索引和增量缓存 |
+| 代码执行限制仍可继续细化 | 当前采用危险模块和反射能力黑名单 | 改为更严格的 AST 节点白名单和受限内置函数集合 |
+| Windows 符号链接测试需要额外权限 | Windows 默认普通用户无法创建符号链接 | 在 Linux 环境或开启开发者模式后测试 |
+| 当前回归以功能和接口为主 | 尚未进行高并发和超大规模文件压力测试 | 增加性能测试、并发测试和资源占用统计 |
+
+---
+
+## 8. 总结
+
+本人负责的 B2 模块已完成：
+
+- 五个基础 Skill；
+- 独立命令行入口；
+- 正常和异常输入样例；
+- 可 JSON 序列化的统一结果；
+- 增强本地文件检索；
+- 复合 Skill `read_and_convert`；
+- 受限代码执行 `code_executor`；
+- 统一错误码；
+- 文件路径和大小风险限制；
+- B3 Tool Layer 集成；
+- 自动化回归测试和安全测试。
+
+最终 B2 回归结果为：
+
+```text
+23 / 23 passed
+failed = 0
+all_passed = true
+```
+
+本模块已经合并进团队仓库的 `master` 分支，并通过 B3 和完整 Agent mock 流程完成集成验证。
